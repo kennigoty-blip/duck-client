@@ -37,17 +37,20 @@ public final class ClientModules {
         WAYPOINT_MANAGER,
         AH_PRICE_HELPER,
         WEATHER_CHANGER,
-        INVIS_PARTICLES
+        INVIS_PARTICLES,
+        SUS_CHUNKS
     }
 
     public record LightSource(int x, int y, int z, int luminance, String blockName, int distance) {}
     public record StorageContainer(int x, int y, int z, int distance, String type) {}
-    private record ChunkScanResult(int generation, long key, List<LightSource> lights, List<StorageContainer> containers) {}
+    public record SusBlock(int x, int y, int z, int distance, String blockName, int score) {}
+    private record ChunkScanResult(int generation, long key, List<LightSource> lights, List<StorageContainer> containers, List<SusBlock> suspects) {}
 
     private static final Map<Feature, Boolean> ENABLED = new EnumMap<>(Feature.class);
     private static final Map<Entity, Boolean> ORIGINAL_GLOW = new IdentityHashMap<>();
     private static final Map<Long, List<LightSource>> LIGHT_SOURCES_BY_CHUNK = new HashMap<>();
     private static final Map<Long, List<StorageContainer>> STORAGE_CONTAINERS_BY_CHUNK = new HashMap<>();
+    private static final Map<Long, List<SusBlock>> SUS_BLOCKS_BY_CHUNK = new HashMap<>();
     private static final Deque<Long> LIGHT_SCAN_QUEUE = new ArrayDeque<>();
     private static final Set<Long> SCANNED_CHUNKS = new HashSet<>();
     private static final Set<Long> QUEUED_CHUNKS = new HashSet<>();
@@ -79,7 +82,7 @@ public final class ClientModules {
     public static boolean setEnabled(Feature feature, boolean enabled) {
         MinecraftClient client = MinecraftClient.getInstance();
 
-        if (enabled && (feature == Feature.ESP || feature == Feature.LIGHT_ESP || feature == Feature.STORAGE_ESP || feature == Feature.INVIS_PARTICLES)
+        if (enabled && (feature == Feature.ESP || feature == Feature.LIGHT_ESP || feature == Feature.STORAGE_ESP || feature == Feature.INVIS_PARTICLES || feature == Feature.SUS_CHUNKS)
                 && !client.isInSingleplayer()) {
             notifyPlayer("ESP-Module sind nur im Einzelspieler verfuegbar.");
             return false;
@@ -98,13 +101,13 @@ public final class ClientModules {
         if (!enabled && feature == Feature.ESP) {
             restoreGlow();
         }
-        if (feature == Feature.LIGHT_ESP || feature == Feature.STORAGE_ESP) {
+        if (feature == Feature.LIGHT_ESP || feature == Feature.STORAGE_ESP || feature == Feature.SUS_CHUNKS) {
             if (enabled && client.player != null && client.world != null) {
                 if (LIGHT_SCAN_QUEUE.isEmpty() && SCANNED_CHUNKS.isEmpty()) {
                     resetLightScan();
                 }
                 discoverLightChunks(client);
-            } else if (!isEnabled(Feature.LIGHT_ESP) && !isEnabled(Feature.STORAGE_ESP)) {
+            } else if (!isEnabled(Feature.LIGHT_ESP) && !isEnabled(Feature.STORAGE_ESP) && !isEnabled(Feature.SUS_CHUNKS)) {
                 resetLightScan();
             }
         }
@@ -152,10 +155,11 @@ public final class ClientModules {
             }
         }
 
-        if (isEnabled(Feature.LIGHT_ESP) || isEnabled(Feature.STORAGE_ESP)) {
+        if (isEnabled(Feature.LIGHT_ESP) || isEnabled(Feature.STORAGE_ESP) || isEnabled(Feature.SUS_CHUNKS)) {
             if (!client.isInSingleplayer()) {
                 ENABLED.put(Feature.LIGHT_ESP, false);
                 ENABLED.put(Feature.STORAGE_ESP, false);
+                ENABLED.put(Feature.SUS_CHUNKS, false);
                 resetLightScan();
                 notifyPlayer("Light ESP und Storage ESP sind nur im Einzelspieler verfuegbar.");
             } else {
@@ -248,9 +252,79 @@ public final class ClientModules {
         return count;
     }
 
+    public static List<SusBlock> susBlocks() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.player == null) return List.of();
+
+        List<SusBlock> all = new ArrayList<>();
+        for (List<SusBlock> chunkBlocks : SUS_BLOCKS_BY_CHUNK.values()) {
+            for (SusBlock block : chunkBlocks) {
+                int distance = (int) Math.round(Math.sqrt(client.player.squaredDistanceTo(
+                        block.x() + 0.5, block.y() + 0.5, block.z() + 0.5)));
+                all.add(new SusBlock(block.x(), block.y(), block.z(), distance, block.blockName(), block.score()));
+            }
+        }
+        all.sort(Comparator.comparingInt(SusBlock::distance).thenComparing(Comparator.comparingInt(SusBlock::score).reversed()));
+        return List.copyOf(all.subList(0, Math.min(1500, all.size())));
+    }
+
+    public static int susBlockCount() {
+        int count = 0;
+        for (List<SusBlock> blocks : SUS_BLOCKS_BY_CHUNK.values()) count += blocks.size();
+        return count;
+    }
+
+    public static int susChunkCount() {
+        int count = 0;
+        for (List<SusBlock> blocks : SUS_BLOCKS_BY_CHUNK.values()) {
+            if (!blocks.isEmpty()) count++;
+        }
+        return count;
+    }
+
+    private static int suspicionScore(String blockId) {
+        String path = blockId.substring(blockId.indexOf(':') + 1);
+
+        // Functional/player-built blocks are stronger signals than decorative masonry.
+        if (path.contains("torch") || path.contains("lantern") || path.contains("rail")
+                || path.contains("ladder") || path.contains("redstone")
+                || path.contains("repeater") || path.contains("comparator")
+                || path.contains("lever") || path.contains("button")
+                || path.contains("piston") || path.contains("observer")
+                || path.contains("dispenser") || path.contains("dropper")
+                || path.contains("hopper") || path.contains("crafting_table")
+                || path.contains("furnace") || path.contains("barrel")
+                || path.contains("chest") || path.contains("shulker_box")
+                || path.contains("door") || path.contains("trapdoor")
+                || path.contains("sign") || path.contains("banner")
+                || path.contains("bed") || path.contains("glass")
+                || path.contains("concrete") || path.contains("terracotta")) {
+            return 5;
+        }
+
+        if (path.contains("cobblestone") || path.contains("cobbled_deepslate")
+                || path.contains("stone_bricks") || path.contains("deepslate_bricks")
+                || path.contains("deepslate_tiles") || path.contains("polished_deepslate")
+                || path.contains("chiseled_deepslate") || path.contains("mossy_stone")
+                || path.contains("cracked_stone") || path.contains("cracked_deepslate")) {
+            return 2;
+        }
+
+        // Include common modded utility/storage blocks, but avoid treating plain stone/deepslate
+        // as proof of player placement: their block state has no placement history.
+        if (!blockId.startsWith("minecraft:") &&
+                (path.contains("machine") || path.contains("storage") || path.contains("crate")
+                        || path.contains("controller") || path.contains("pipe"))) {
+            return 4;
+        }
+
+        return 0;
+    }
+
     private static void resetLightScan() {
         LIGHT_SOURCES_BY_CHUNK.clear();
         STORAGE_CONTAINERS_BY_CHUNK.clear();
+        SUS_BLOCKS_BY_CHUNK.clear();
         scanGeneration++;
         COMPLETED_SCANS.clear();
         LIGHT_SCAN_QUEUE.clear();
@@ -288,6 +362,7 @@ public final class ClientModules {
         // Discard cached chunks that have moved outside the current render-distance circle.
         LIGHT_SOURCES_BY_CHUNK.keySet().retainAll(inRange);
         STORAGE_CONTAINERS_BY_CHUNK.keySet().retainAll(inRange);
+        SUS_BLOCKS_BY_CHUNK.keySet().retainAll(inRange);
         SCANNED_CHUNKS.retainAll(inRange);
         LIGHT_SCAN_QUEUE.removeIf(key -> !inRange.contains(key));
         QUEUED_CHUNKS.retainAll(inRange);
@@ -321,6 +396,7 @@ public final class ClientModules {
             server.execute(() -> {
                 List<LightSource> foundLights = new ArrayList<>();
                 List<StorageContainer> foundContainers = new ArrayList<>();
+                List<SusBlock> foundSuspects = new ArrayList<>();
 
                 try {
                     var serverWorld = server.getWorld(dimensionKey);
@@ -338,6 +414,13 @@ public final class ClientModules {
                                     for (int y = bottomY; y <= topY; y++) {
                                         pos.set(x, y, z);
                                         var state = chunk.getBlockState(pos);
+
+                                        String blockId = Registries.BLOCK.getId(state.getBlock()).toString();
+                                        int suspicion = suspicionScore(blockId);
+                                        if (suspicion > 0) {
+                                            String blockName = blockId.substring(blockId.indexOf(':') + 1).replace('_', ' ');
+                                            foundSuspects.add(new SusBlock(x, y, z, 0, blockName, suspicion));
+                                        }
 
                                         if (state.getBlock() instanceof EnderChestBlock) {
                                             foundContainers.add(new StorageContainer(x, y, z, 0, "Endertruhe"));
@@ -366,7 +449,7 @@ public final class ClientModules {
                 }
 
                 COMPLETED_SCANS.add(new ChunkScanResult(
-                        generation, key, List.copyOf(foundLights), List.copyOf(foundContainers)
+                        generation, key, List.copyOf(foundLights), List.copyOf(foundContainers), List.copyOf(foundSuspects)
                 ));
             });
         } catch (RuntimeException exception) {
@@ -382,6 +465,7 @@ public final class ClientModules {
 
             LIGHT_SOURCES_BY_CHUNK.put(result.key(), result.lights());
             STORAGE_CONTAINERS_BY_CHUNK.put(result.key(), result.containers());
+            SUS_BLOCKS_BY_CHUNK.put(result.key(), result.suspects());
             SCANNED_CHUNKS.add(result.key());
             QUEUED_CHUNKS.remove(result.key());
         }
@@ -509,6 +593,7 @@ public final class ClientModules {
             case AH_PRICE_HELPER -> "AH Price Helper";
             case WEATHER_CHANGER -> "Weather Changer";
             case INVIS_PARTICLES -> "Invis Particles";
+            case SUS_CHUNKS -> "Sus-Chunks";
         };
     }
 }
