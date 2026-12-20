@@ -1,6 +1,9 @@
 package de.duckclient;
 
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.Click;
+import net.minecraft.client.input.CharInput;
+import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
@@ -176,8 +179,11 @@ public final class DuckClickGui extends Screen {
     }
 
     @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button != 0) return super.mouseClicked(mouseX, mouseY, button);
+    public boolean mouseClicked(Click click, boolean doubled) {
+        double mouseX = click.x();
+        double mouseY = click.y();
+        int button = click.buttonInfo().button();
+        if (button != GLFW.GLFW_MOUSE_BUTTON_1) return super.mouseClicked(click, doubled);
 
         int panelWidth = Math.min(780, Math.max(300, this.width - 24));
         int panelHeight = Math.min(470, Math.max(300, this.height - 24));
@@ -253,17 +259,19 @@ public final class DuckClickGui extends Screen {
     }
 
     @Override
-    public boolean charTyped(char chr, int modifiers) {
-        if (searchFocused && !Character.isISOControl(chr)) {
-            searchText += chr;
+    public boolean charTyped(CharInput input) {
+        int codepoint = input.codepoint();
+        if (searchFocused && !Character.isISOControl(codepoint)) {
+            searchText += new String(Character.toChars(codepoint));
             scrollRow = 0;
             return true;
         }
-        return super.charTyped(chr, modifiers);
+        return super.charTyped(input);
     }
 
     @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+    public boolean keyPressed(KeyInput input) {
+        int keyCode = input.key();
         if (searchFocused && keyCode == GLFW.GLFW_KEY_BACKSPACE) {
             if (!searchText.isEmpty()) searchText = searchText.substring(0, searchText.length() - 1);
             scrollRow = 0;
@@ -273,7 +281,7 @@ public final class DuckClickGui extends Screen {
             searchFocused = false;
             return true;
         }
-        return super.keyPressed(keyCode, scanCode, modifiers);
+        return super.keyPressed(input);
     }
 
     private static boolean inside(double mouseX, double mouseY, int x, int y, int width, int height) {
