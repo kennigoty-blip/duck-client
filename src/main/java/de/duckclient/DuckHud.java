@@ -36,6 +36,20 @@ public final class DuckHud {
             }
         }
 
+        if (ClientModules.isEnabled(ClientModules.Feature.STORAGE_ESP)) {
+            List<ClientModules.StorageContainer> containers = ClientModules.storageContainers();
+            lines.add("STORAGE ESP  " + ClientModules.storageContainerCount() + " Kisten/Barrels");
+            if (containers.isEmpty()) {
+                lines.add("Noch keine Container gefunden");
+            } else {
+                for (int i = 0; i < Math.min(6, containers.size()); i++) {
+                    ClientModules.StorageContainer container = containers.get(i);
+                    lines.add(container.type() + "  X " + container.x() + " Y " + container.y()
+                            + " Z " + container.z() + "  (" + container.distance() + "m)");
+                }
+            }
+        }
+
         if (ClientModules.isEnabled(ClientModules.Feature.MACE_OPTIMIZER)
                 && client.player.getMainHandStack().isOf(Items.MACE)) {
             lines.add("MACE  Fall " + String.format(java.util.Locale.ROOT, "%.1f", client.player.fallDistance) + " blocks");
