@@ -22,6 +22,20 @@ public final class DuckHud {
             lines.add("FPS  " + client.getCurrentFps());
         }
 
+        if (ClientModules.isEnabled(ClientModules.Feature.LIGHT_ESP)) {
+            List<ClientModules.LightSource> sources = ClientModules.lightSources();
+            lines.add("LIGHT ESP  " + sources.size() + " Lichtquellen");
+            if (sources.isEmpty()) {
+                lines.add("Keine im Umkreis gefunden");
+            } else {
+                for (int i = 0; i < Math.min(5, sources.size()); i++) {
+                    ClientModules.LightSource source = sources.get(i);
+                    lines.add(source.blockName() + "  " + source.x() + " " + source.y() + " " + source.z()
+                            + "  (" + source.distance() + "m)");
+                }
+            }
+        }
+
         if (ClientModules.isEnabled(ClientModules.Feature.MACE_OPTIMIZER)
                 && client.player.getMainHandStack().isOf(Items.MACE)) {
             lines.add("MACE  Fall " + String.format(java.util.Locale.ROOT, "%.1f", client.player.fallDistance) + " blocks");
@@ -37,7 +51,7 @@ public final class DuckHud {
 
         int x = 10;
         int y = 10;
-        int width = 190;
+        int width = 280;
         int height = 12 + lines.size() * 13;
 
         context.fill(x, y, x + width, y + height, 0xB90A0C10);
