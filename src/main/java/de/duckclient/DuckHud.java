@@ -24,7 +24,7 @@ public final class DuckHud {
 
         if (ClientModules.isEnabled(ClientModules.Feature.LIGHT_ESP)) {
             List<ClientModules.LightSource> sources = ClientModules.lightSources();
-            lines.add("LIGHT ESP  " + sources.size() + " Lichtquellen");
+            lines.add("LIGHT ESP  " + ClientModules.lightSourceCount() + " Lichtquellen");
             if (sources.isEmpty()) {
                 lines.add("Keine im Umkreis gefunden");
             } else {
