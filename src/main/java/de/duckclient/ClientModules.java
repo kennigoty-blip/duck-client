@@ -253,6 +253,7 @@ public final class ClientModules {
 
         // Discard cached chunks that have moved outside the current render-distance circle.
         LIGHT_SOURCES_BY_CHUNK.keySet().retainAll(inRange);
+        STORAGE_CONTAINERS_BY_CHUNK.keySet().retainAll(inRange);
         SCANNED_CHUNKS.retainAll(inRange);
         LIGHT_SCAN_QUEUE.removeIf(key -> !inRange.contains(key));
         QUEUED_CHUNKS.retainAll(inRange);
