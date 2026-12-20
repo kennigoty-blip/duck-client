@@ -14,7 +14,7 @@ import java.util.Locale;
 
 public final class DuckClickGui extends Screen {
     private static final int YELLOW = 0xFFFFD21C;
-    private static final String[] CATEGORIES = {"Alle", "Visuals", "Movement", "Utility", "Market", "Info"};
+    private static final String[] CATEGORIES = {"Alle", "Visuals", "Movement", "World", "Utility", "Market", "Info"};
 
     private String selectedCategory = "Alle";
     private String searchText = "";
@@ -34,6 +34,8 @@ public final class DuckClickGui extends Screen {
                     "Lokaler Regeneffekt, nur auf deinem Bildschirm"),
             new ModuleInfo(ClientModules.Feature.INVIS_PARTICLES, "Visuals", "Invis Particles",
                     "Partikel an unsichtbaren Spielern - nur Singleplayer"),
+            new ModuleInfo(ClientModules.Feature.SUS_CHUNKS, "World", "Sus-Chunks",
+                    "Markiert kuenstliche Baumaterialien und Infrastruktur blau - nur Singleplayer"),
             new ModuleInfo(ClientModules.Feature.HUD, "Visuals", "Clean HUD",
                     "Zeigt Koordinaten und aktuelle FPS"),
             new ModuleInfo(ClientModules.Feature.FLIGHT_ASSIST, "Movement", "Flight Assist",
