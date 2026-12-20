@@ -8,13 +8,17 @@ import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class ClientModules {
     public enum Feature {
@@ -31,11 +35,16 @@ public final class ClientModules {
 
     private static final Map<Feature, Boolean> ENABLED = new EnumMap<>(Feature.class);
     private static final Map<Entity, Boolean> ORIGINAL_GLOW = new IdentityHashMap<>();
-    private static final List<LightSource> LIGHT_SOURCES = new ArrayList<>();
+    private static final Map<Long, List<LightSource>> LIGHT_SOURCES_BY_CHUNK = new HashMap<>();
+    private static final Deque<Long> LIGHT_SCAN_QUEUE = new ArrayDeque<>();
+    private static final Set<Long> SCANNED_CHUNKS = new HashSet<>();
+    private static final Set<Long> QUEUED_CHUNKS = new HashSet<>();
+
     private static Map<String, Integer> lastInventory = null;
     private static boolean flightWasAlreadyActive = false;
     private static int inventoryTick = 0;
-    private static int lightScanTick = 0;
+    private static int lightDiscoveryTick = 0;
+    private static int lightRefreshTick = 0;
 
     static {
         for (Feature feature : Feature.values()) {
@@ -75,9 +84,11 @@ public final class ClientModules {
         if (!enabled && feature == Feature.ESP) {
             restoreGlow();
         }
-        if (!enabled && feature == Feature.LIGHT_ESP) {
-            LIGHT_SOURCES.clear();
-            lightScanTick = 0;
+        if (feature == Feature.LIGHT_ESP) {
+            resetLightScan();
+            if (enabled && client.player != null && client.world != null) {
+                discoverLightChunks(client);
+            }
         }
         if (!enabled && feature == Feature.FLIGHT_ASSIST) {
             stopFlight(client);
@@ -94,7 +105,7 @@ public final class ClientModules {
     public static void tick(MinecraftClient client) {
         if (client.player == null || client.world == null) {
             restoreGlow();
-            LIGHT_SOURCES.clear();
+            resetLightScan();
             lastInventory = null;
             return;
         }
@@ -111,11 +122,26 @@ public final class ClientModules {
         if (isEnabled(Feature.LIGHT_ESP)) {
             if (!client.isInSingleplayer()) {
                 ENABLED.put(Feature.LIGHT_ESP, false);
-                LIGHT_SOURCES.clear();
+                resetLightScan();
                 notifyPlayer("Light ESP wurde ausserhalb des Einzelspielers ausgeschaltet.");
-            } else if (++lightScanTick >= 20) {
-                lightScanTick = 0;
-                scanLightSources(client);
+            } else {
+                if (++lightDiscoveryTick >= 20) {
+                    lightDiscoveryTick = 0;
+                    discoverLightChunks(client);
+                }
+
+                // Scan one loaded chunk per tick, including its full vertical world height.
+                // This spreads the work over time rather than freezing a frame.
+                if (!LIGHT_SCAN_QUEUE.isEmpty()) {
+                    scanNextLightChunk(client);
+                }
+
+                // Re-scan completed chunks about once a minute to notice torches being placed or removed.
+                if (LIGHT_SCAN_QUEUE.isEmpty() && ++lightRefreshTick >= 1200) {
+                    lightRefreshTick = 0;
+                    SCANNED_CHUNKS.clear();
+                    discoverLightChunks(client);
+                }
             }
         }
 
@@ -139,35 +165,125 @@ public final class ClientModules {
     }
 
     public static List<LightSource> lightSources() {
-        return List.copyOf(LIGHT_SOURCES);
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.player == null) return List.of();
+
+        List<LightSource> all = new ArrayList<>();
+        for (List<LightSource> chunkSources : LIGHT_SOURCES_BY_CHUNK.values()) {
+            for (LightSource source : chunkSources) {
+                int distance = (int) Math.round(Math.sqrt(client.player.squaredDistanceTo(
+                        source.x() + 0.5, source.y() + 0.5, source.z() + 0.5)));
+                all.add(new LightSource(source.x(), source.y(), source.z(),
+                        source.luminance(), source.blockName(), distance));
+            }
+        }
+
+        all.sort(Comparator.comparingInt(LightSource::distance));
+        // A practical rendering cap avoids hundreds or thousands of outlines slowing down the game.
+        return List.copyOf(all.subList(0, Math.min(800, all.size())));
     }
 
-    private static void scanLightSources(MinecraftClient client) {
-        LIGHT_SOURCES.clear();
-        BlockPos center = client.player.getBlockPos();
-        List<LightSource> found = new ArrayList<>();
-        int radius = 14;
-        int verticalRadius = 8;
+    public static int lightSourceCount() {
+        int count = 0;
+        for (List<LightSource> chunkSources : LIGHT_SOURCES_BY_CHUNK.values()) {
+            count += chunkSources.size();
+        }
+        return count;
+    }
 
-        for (int x = center.getX() - radius; x <= center.getX() + radius; x++) {
-            for (int z = center.getZ() - radius; z <= center.getZ() + radius; z++) {
-                if (!client.world.isChunkLoaded(x >> 4, z >> 4)) continue;
+    private static void resetLightScan() {
+        LIGHT_SOURCES_BY_CHUNK.clear();
+        LIGHT_SCAN_QUEUE.clear();
+        SCANNED_CHUNKS.clear();
+        QUEUED_CHUNKS.clear();
+        lightDiscoveryTick = 0;
+        lightRefreshTick = 0;
+    }
 
-                for (int y = center.getY() - verticalRadius; y <= center.getY() + verticalRadius; y++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    int luminance = client.world.getBlockState(pos).getLuminance();
-                    if (luminance <= 0) continue;
+    private static void discoverLightChunks(MinecraftClient client) {
+        if (client.player == null || client.world == null) return;
 
-                    double distance = Math.sqrt(client.player.squaredDistanceTo(x + 0.5, y + 0.5, z + 0.5));
-                    String id = Registries.BLOCK.getId(client.world.getBlockState(pos).getBlock()).toString();
-                    String blockName = id.substring(id.indexOf(':') + 1).replace('_', ' ');
-                    found.add(new LightSource(x, y, z, luminance, blockName, (int) Math.round(distance)));
+        int viewDistanceChunks = Math.max(2, client.options.getClampedViewDistance());
+        int centerChunkX = client.player.getBlockPos().getX() >> 4;
+        int centerChunkZ = client.player.getBlockPos().getZ() >> 4;
+        Set<Long> inRange = new HashSet<>();
+        List<Long> pending = new ArrayList<>();
+
+        for (int dx = -viewDistanceChunks; dx <= viewDistanceChunks; dx++) {
+            for (int dz = -viewDistanceChunks; dz <= viewDistanceChunks; dz++) {
+                if (dx * dx + dz * dz > viewDistanceChunks * viewDistanceChunks) continue;
+
+                int chunkX = centerChunkX + dx;
+                int chunkZ = centerChunkZ + dz;
+                if (!client.world.isChunkLoaded(chunkX, chunkZ)) continue;
+
+                long key = chunkKey(chunkX, chunkZ);
+                inRange.add(key);
+                if (!SCANNED_CHUNKS.contains(key) && QUEUED_CHUNKS.add(key)) {
+                    pending.add(key);
                 }
             }
         }
 
-        found.sort(Comparator.comparingInt(LightSource::distance));
-        LIGHT_SOURCES.addAll(found.subList(0, Math.min(8, found.size())));
+        // Discard cached chunks that have moved outside the current render-distance circle.
+        LIGHT_SOURCES_BY_CHUNK.keySet().retainAll(inRange);
+        SCANNED_CHUNKS.retainAll(inRange);
+        LIGHT_SCAN_QUEUE.removeIf(key -> !inRange.contains(key));
+        QUEUED_CHUNKS.retainAll(inRange);
+
+        pending.sort(Comparator.comparingLong(key -> {
+            int x = chunkX(key) - centerChunkX;
+            int z = chunkZ(key) - centerChunkZ;
+            return (long) x * x + (long) z * z;
+        }));
+        LIGHT_SCAN_QUEUE.addAll(pending);
+    }
+
+    private static void scanNextLightChunk(MinecraftClient client) {
+        Long key = LIGHT_SCAN_QUEUE.pollFirst();
+        if (key == null) return;
+        QUEUED_CHUNKS.remove(key);
+
+        int chunkX = chunkX(key);
+        int chunkZ = chunkZ(key);
+        if (!client.world.isChunkLoaded(chunkX, chunkZ)) return;
+
+        List<LightSource> found = new ArrayList<>();
+        int bottomY = client.world.getBottomY();
+        int topY = bottomY + client.world.getHeight() - 1;
+        BlockPos.Mutable pos = new BlockPos.Mutable();
+
+        for (int localX = 0; localX < 16; localX++) {
+            int x = (chunkX << 4) + localX;
+            for (int localZ = 0; localZ < 16; localZ++) {
+                int z = (chunkZ << 4) + localZ;
+                for (int y = bottomY; y <= topY; y++) {
+                    pos.set(x, y, z);
+                    var state = client.world.getBlockState(pos);
+                    int luminance = state.getLuminance();
+                    if (luminance <= 0) continue;
+
+                    String id = Registries.BLOCK.getId(state.getBlock()).toString();
+                    String blockName = id.substring(id.indexOf(':') + 1).replace('_', ' ');
+                    found.add(new LightSource(x, y, z, luminance, blockName, 0));
+                }
+            }
+        }
+
+        LIGHT_SOURCES_BY_CHUNK.put(key, found);
+        SCANNED_CHUNKS.add(key);
+    }
+
+    private static long chunkKey(int x, int z) {
+        return ((long) x << 32) | (z & 0xFFFFFFFFL);
+    }
+
+    private static int chunkX(long key) {
+        return (int) (key >> 32);
+    }
+
+    private static int chunkZ(long key) {
+        return (int) key;
     }
 
     private static void updateSingleplayerEsp(MinecraftClient client) {
