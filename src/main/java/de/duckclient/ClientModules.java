@@ -1,7 +1,8 @@
 package de.duckclient;
 
-import net.minecraft.block.BarrelBlock;
-import net.minecraft.block.ChestBlock;
+import net.minecraft.block.EnderChestBlock;
+import net.minecraft.inventory.Inventory;
+import net.minecraft.particle.ParticleTypes;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
@@ -33,7 +34,10 @@ public final class ClientModules {
         FLIGHT_ASSIST,
         MACE_OPTIMIZER,
         INVENTORY_TRACKER,
-        WAYPOINT_MANAGER
+        WAYPOINT_MANAGER,
+        AH_PRICE_HELPER,
+        WEATHER_CHANGER,
+        INVIS_PARTICLES
     }
 
     public record LightSource(int x, int y, int z, int luminance, String blockName, int distance) {}
@@ -75,7 +79,7 @@ public final class ClientModules {
     public static boolean setEnabled(Feature feature, boolean enabled) {
         MinecraftClient client = MinecraftClient.getInstance();
 
-        if (enabled && (feature == Feature.ESP || feature == Feature.LIGHT_ESP || feature == Feature.STORAGE_ESP)
+        if (enabled && (feature == Feature.ESP || feature == Feature.LIGHT_ESP || feature == Feature.STORAGE_ESP || feature == Feature.INVIS_PARTICLES)
                 && !client.isInSingleplayer()) {
             notifyPlayer("ESP-Module sind nur im Einzelspieler verfuegbar.");
             return false;
@@ -125,6 +129,19 @@ public final class ClientModules {
         }
 
         applyCompletedChunkScans();
+        AuctionHouseTracker.tick(client);
+
+        if (isEnabled(Feature.WEATHER_CHANGER)) {
+            spawnLocalRain(client);
+        }
+        if (isEnabled(Feature.INVIS_PARTICLES)) {
+            if (!client.isInSingleplayer()) {
+                ENABLED.put(Feature.INVIS_PARTICLES, false);
+                notifyPlayer("Invis Particles ist nur im Einzelspieler verfuegbar.");
+            } else {
+                showInvisiblePlayers(client);
+            }
+        }
 
         if (isEnabled(Feature.ESP)) {
             if (!client.isInSingleplayer()) {
@@ -322,9 +339,15 @@ public final class ClientModules {
                                         pos.set(x, y, z);
                                         var state = chunk.getBlockState(pos);
 
-                                        if (state.getBlock() instanceof ChestBlock || state.getBlock() instanceof BarrelBlock) {
-                                            String type = state.getBlock() instanceof BarrelBlock ? "Barrel" : "Kiste";
-                                            foundContainers.add(new StorageContainer(x, y, z, 0, type));
+                                        if (state.getBlock() instanceof EnderChestBlock) {
+                                            foundContainers.add(new StorageContainer(x, y, z, 0, "Endertruhe"));
+                                        } else if (state.hasBlockEntity()) {
+                                            var blockEntity = chunk.getBlockEntity(pos);
+                                            if (blockEntity instanceof Inventory inventory && inventory.size() > 0) {
+                                                String id = Registries.BLOCK.getId(state.getBlock()).getPath();
+                                                String type = id.replace('_', ' ');
+                                                foundContainers.add(new StorageContainer(x, y, z, 0, type));
+                                            }
                                         }
 
                                         int luminance = state.getLuminance();
@@ -374,6 +397,34 @@ public final class ClientModules {
 
     private static int chunkZ(long key) {
         return (int) key;
+    }
+
+
+    private static void spawnLocalRain(MinecraftClient client) {
+        if (client.world == null || client.player == null) return;
+        var random = java.util.concurrent.ThreadLocalRandom.current();
+        for (int i = 0; i < 5; i++) {
+            double x = client.player.getX() + random.nextDouble(-12.0, 12.0);
+            double z = client.player.getZ() + random.nextDouble(-12.0, 12.0);
+            double y = client.player.getY() + random.nextDouble(7.0, 13.0);
+            client.world.addParticleClient(ParticleTypes.RAIN, x, y, z, 0.0, -0.75, 0.0);
+        }
+    }
+
+    private static void showInvisiblePlayers(MinecraftClient client) {
+        if (client.world == null || client.player == null) return;
+        var random = java.util.concurrent.ThreadLocalRandom.current();
+        for (var target : client.world.getPlayers()) {
+            if (target == client.player || !target.isInvisible()) continue;
+            if (client.player.squaredDistanceTo(target) > 64.0 * 64.0) continue;
+
+            for (int i = 0; i < 3; i++) {
+                double x = target.getX() + random.nextDouble(-0.45, 0.45);
+                double y = target.getY() + random.nextDouble(0.1, 1.8);
+                double z = target.getZ() + random.nextDouble(-0.45, 0.45);
+                client.world.addImportantParticleClient(ParticleTypes.END_ROD, x, y, z, 0.0, 0.015, 0.0);
+            }
+        }
     }
 
     private static void updateSingleplayerEsp(MinecraftClient client) {
@@ -455,6 +506,9 @@ public final class ClientModules {
             case MACE_OPTIMIZER -> "Mace Optimizer";
             case INVENTORY_TRACKER -> "Inventory Tracker";
             case WAYPOINT_MANAGER -> "Waypoint Manager";
+            case AH_PRICE_HELPER -> "AH Price Helper";
+            case WEATHER_CHANGER -> "Weather Changer";
+            case INVIS_PARTICLES -> "Invis Particles";
         };
     }
 }
