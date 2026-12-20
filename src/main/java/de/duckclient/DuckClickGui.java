@@ -1,6 +1,7 @@
 package de.duckclient;
 
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.Drawable;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.text.Text;
@@ -40,7 +41,6 @@ public final class DuckClickGui extends Screen {
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        renderBackground(context, mouseX, mouseY, delta);
         int left = this.width / 2 - 115;
         int top = this.height / 2 - 92;
         context.fill(left, top, left + 230, top + 184, PANEL);
@@ -54,7 +54,9 @@ public final class DuckClickGui extends Screen {
             context.drawTextWithShadow(textRenderer, "Letzter: " + Waypoints.all().get(Waypoints.all().size() - 1),
                     left + 10, lineY + 12, 0xFFFFD21C);
         }
-        super.render(context, mouseX, mouseY, delta);
+        for (Drawable drawable : this.renderables) {
+            drawable.render(context, mouseX, mouseY, delta);
+        }
     }
 
     @Override
