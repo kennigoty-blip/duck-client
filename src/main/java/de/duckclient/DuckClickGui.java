@@ -252,8 +252,8 @@ public final class DuckClickGui extends Screen {
             return true;
         }
         if (inside(mouseX, mouseY, contentX + 236, actionY - 5, 110, 25)) {
-            if (client != null && client.player != null && client.player.networkHandler != null) {
-                client.player.networkHandler.sendChatCommand("ah");
+            if (client != null && client.getNetworkHandler() != null) {
+                client.getNetworkHandler().sendChatCommand("ah");
             }
             return true;
         }
