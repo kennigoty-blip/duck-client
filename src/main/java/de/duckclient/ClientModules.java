@@ -6,15 +6,20 @@ import net.minecraft.entity.LivingEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
+import net.minecraft.util.math.BlockPos;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 
 public final class ClientModules {
     public enum Feature {
         ESP,
+        LIGHT_ESP,
         HUD,
         FLIGHT_ASSIST,
         MACE_OPTIMIZER,
@@ -22,11 +27,15 @@ public final class ClientModules {
         WAYPOINT_MANAGER
     }
 
+    public record LightSource(int x, int y, int z, int luminance, String blockName, int distance) {}
+
     private static final Map<Feature, Boolean> ENABLED = new EnumMap<>(Feature.class);
     private static final Map<Entity, Boolean> ORIGINAL_GLOW = new IdentityHashMap<>();
+    private static final List<LightSource> LIGHT_SOURCES = new ArrayList<>();
     private static Map<String, Integer> lastInventory = null;
     private static boolean flightWasAlreadyActive = false;
     private static int inventoryTick = 0;
+    private static int lightScanTick = 0;
 
     static {
         for (Feature feature : Feature.values()) {
@@ -47,14 +56,15 @@ public final class ClientModules {
     public static boolean setEnabled(Feature feature, boolean enabled) {
         MinecraftClient client = MinecraftClient.getInstance();
 
-        if (enabled && feature == Feature.ESP && !client.isInSingleplayer()) {
-            notifyPlayer("ESP ist zum Schutz fairer Multiplayer-Server nur im Einzelspieler verfügbar.");
+        if (enabled && (feature == Feature.ESP || feature == Feature.LIGHT_ESP)
+                && !client.isInSingleplayer()) {
+            notifyPlayer("ESP-Module sind nur im Einzelspieler verfuegbar.");
             return false;
         }
 
         if (enabled && feature == Feature.FLIGHT_ASSIST) {
             if (client.player == null || !client.player.getAbilities().allowFlying) {
-                notifyPlayer("Flight Assist benötigt erlaubtes Fliegen (Creative/Spectator oder Server-Freigabe).");
+                notifyPlayer("Flight Assist benoetigt erlaubtes Fliegen (Creative/Spectator oder Server-Freigabe).");
                 return false;
             }
             flightWasAlreadyActive = client.player.getAbilities().flying;
@@ -64,6 +74,10 @@ public final class ClientModules {
 
         if (!enabled && feature == Feature.ESP) {
             restoreGlow();
+        }
+        if (!enabled && feature == Feature.LIGHT_ESP) {
+            LIGHT_SOURCES.clear();
+            lightScanTick = 0;
         }
         if (!enabled && feature == Feature.FLIGHT_ASSIST) {
             stopFlight(client);
@@ -80,6 +94,7 @@ public final class ClientModules {
     public static void tick(MinecraftClient client) {
         if (client.player == null || client.world == null) {
             restoreGlow();
+            LIGHT_SOURCES.clear();
             lastInventory = null;
             return;
         }
@@ -90,6 +105,17 @@ public final class ClientModules {
                 restoreGlow();
             } else {
                 updateSingleplayerEsp(client);
+            }
+        }
+
+        if (isEnabled(Feature.LIGHT_ESP)) {
+            if (!client.isInSingleplayer()) {
+                ENABLED.put(Feature.LIGHT_ESP, false);
+                LIGHT_SOURCES.clear();
+                notifyPlayer("Light ESP wurde ausserhalb des Einzelspielers ausgeschaltet.");
+            } else if (++lightScanTick >= 20) {
+                lightScanTick = 0;
+                scanLightSources(client);
             }
         }
 
@@ -110,6 +136,38 @@ public final class ClientModules {
                 checkInventory(client);
             }
         }
+    }
+
+    public static List<LightSource> lightSources() {
+        return List.copyOf(LIGHT_SOURCES);
+    }
+
+    private static void scanLightSources(MinecraftClient client) {
+        LIGHT_SOURCES.clear();
+        BlockPos center = client.player.getBlockPos();
+        List<LightSource> found = new ArrayList<>();
+        int radius = 14;
+        int verticalRadius = 8;
+
+        for (int x = center.getX() - radius; x <= center.getX() + radius; x++) {
+            for (int z = center.getZ() - radius; z <= center.getZ() + radius; z++) {
+                if (!client.world.isChunkLoaded(x >> 4, z >> 4)) continue;
+
+                for (int y = center.getY() - verticalRadius; y <= center.getY() + verticalRadius; y++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    int luminance = client.world.getBlockState(pos).getLuminance();
+                    if (luminance <= 0) continue;
+
+                    double distance = Math.sqrt(client.player.squaredDistanceTo(x + 0.5, y + 0.5, z + 0.5));
+                    String id = Registries.BLOCK.getId(client.world.getBlockState(pos).getBlock()).toString();
+                    String blockName = id.substring(id.indexOf(':') + 1).replace('_', ' ');
+                    found.add(new LightSource(x, y, z, luminance, blockName, (int) Math.round(distance)));
+                }
+            }
+        }
+
+        found.sort(Comparator.comparingInt(LightSource::distance));
+        LIGHT_SOURCES.addAll(found.subList(0, Math.min(8, found.size())));
     }
 
     private static void updateSingleplayerEsp(MinecraftClient client) {
@@ -184,6 +242,7 @@ public final class ClientModules {
     private static String featureName(Feature feature) {
         return switch (feature) {
             case ESP -> "Singleplayer ESP";
+            case LIGHT_ESP -> "Light ESP";
             case HUD -> "Clean HUD";
             case FLIGHT_ASSIST -> "Flight Assist";
             case MACE_OPTIMIZER -> "Mace Optimizer";
