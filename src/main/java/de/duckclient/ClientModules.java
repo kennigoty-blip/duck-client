@@ -223,6 +223,14 @@ public final class ClientModules {
         return List.copyOf(all.subList(0, Math.min(1000, all.size())));
     }
 
+    public static int storageContainerCount() {
+        int count = 0;
+        for (List<StorageContainer> containers : STORAGE_CONTAINERS_BY_CHUNK.values()) {
+            count += containers.size();
+        }
+        return count;
+    }
+
     private static void resetLightScan() {
         LIGHT_SOURCES_BY_CHUNK.clear();
         STORAGE_CONTAINERS_BY_CHUNK.clear();
