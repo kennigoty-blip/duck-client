@@ -19,7 +19,7 @@ public final class DuckClient implements ClientModInitializer {
         openGuiKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.duckclient.open_gui",
                 InputUtil.Type.KEYSYM,
-                GLFW.GLFW_KEY_RIGHT_SHIFT,
+                GLFW.GLFW_KEY_M,
                 KeyBinding.Category.MISC
         ));
 
