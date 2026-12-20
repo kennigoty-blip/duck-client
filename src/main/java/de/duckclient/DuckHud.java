@@ -1,0 +1,53 @@
+package de.duckclient;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.item.Items;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public final class DuckHud {
+    private DuckHud() {}
+
+    public static void render(DrawContext context) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.player == null || client.world == null) return;
+
+        List<String> lines = new ArrayList<>();
+
+        if (ClientModules.isEnabled(ClientModules.Feature.HUD)) {
+            var pos = client.player.getBlockPos();
+            lines.add("XYZ  " + pos.getX() + "  " + pos.getY() + "  " + pos.getZ());
+            lines.add("FPS  " + client.getCurrentFps());
+        }
+
+        if (ClientModules.isEnabled(ClientModules.Feature.MACE_OPTIMIZER)
+                && client.player.getMainHandStack().isOf(Items.MACE)) {
+            lines.add("MACE  Fall " + String.format(java.util.Locale.ROOT, "%.1f", client.player.fallDistance) + " blocks");
+        }
+
+        if (ClientModules.isEnabled(ClientModules.Feature.WAYPOINT_MANAGER) && !Waypoints.all().isEmpty()) {
+            Waypoints.Point point = Waypoints.all().get(Waypoints.all().size() - 1);
+            double distance = Math.sqrt(client.player.squaredDistanceTo(point.x() + 0.5, point.y() + 0.5, point.z() + 0.5));
+            lines.add("WAYPOINT  " + Math.round(distance) + " blocks");
+        }
+
+        if (lines.isEmpty()) return;
+
+        int x = 10;
+        int y = 10;
+        int width = 190;
+        int height = 12 + lines.size() * 13;
+
+        context.fill(x, y, x + width, y + height, 0xB90A0C10);
+        context.fill(x, y, x + 3, y + height, 0xFFFFD21C);
+        context.drawTextWithShadow(client.textRenderer, "DUCK CLIENT", x + 10, y + 5, 0xFFFFD21C);
+
+        int lineY = y + 19;
+        for (String line : lines) {
+            context.drawTextWithShadow(client.textRenderer, line, x + 10, lineY, 0xFFF0F0F0);
+            lineY += 13;
+        }
+    }
+}
