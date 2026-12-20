@@ -1,7 +1,6 @@
 package de.duckclient;
 
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.Drawable;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.text.Text;
@@ -39,10 +38,13 @@ public final class DuckClickGui extends Screen {
         ).dimensions(left + 10, top + 140, 210, 20).build());
     }
 
+    // Draw our own background here. Screen.render() calls this exactly once,
+    // then renders the buttons. This avoids triggering vanilla background blur twice.
     @Override
-    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+    public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
         int left = this.width / 2 - 115;
         int top = this.height / 2 - 92;
+
         context.fill(left, top, left + 230, top + 184, PANEL);
         context.fill(left, top, left + 230, top + 3, YELLOW);
         context.drawCenteredTextWithShadow(textRenderer, "DUCK CLIENT", this.width / 2, top + 12, YELLOW);
@@ -54,11 +56,15 @@ public final class DuckClickGui extends Screen {
             context.drawTextWithShadow(textRenderer, "Letzter: " + Waypoints.all().get(Waypoints.all().size() - 1),
                     left + 10, lineY + 12, 0xFFFFD21C);
         }
-        for (Drawable drawable : this.renderables) {
-            drawable.render(context, mouseX, mouseY, delta);
-        }
     }
 
     @Override
-    public boolean shouldPause() { return false; }
+    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+        super.render(context, mouseX, mouseY, delta);
+    }
+
+    @Override
+    public boolean shouldPause() {
+        return false;
+    }
 }
