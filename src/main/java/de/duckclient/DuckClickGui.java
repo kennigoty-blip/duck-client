@@ -14,7 +14,7 @@ import java.util.Locale;
 
 public final class DuckClickGui extends Screen {
     private static final int YELLOW = 0xFFFFD21C;
-    private static final String[] CATEGORIES = {"Alle", "Visuals", "Movement", "Utility", "Info"};
+    private static final String[] CATEGORIES = {"Alle", "Visuals", "Movement", "Utility", "Market", "Info"};
 
     private String selectedCategory = "Alle";
     private String searchText = "";
@@ -29,7 +29,11 @@ public final class DuckClickGui extends Screen {
             new ModuleInfo(ClientModules.Feature.LIGHT_ESP, "Visuals", "Light ESP",
                     "Findet Fackeln und andere Lichtquellen - nur Singleplayer"),
             new ModuleInfo(ClientModules.Feature.STORAGE_ESP, "Visuals", "Storage ESP",
-                    "Umrandet Kisten und Barrels rot - nur Singleplayer"),
+                    "Markiert Container und Inventar-Bloecke rot - nur Singleplayer"),
+            new ModuleInfo(ClientModules.Feature.WEATHER_CHANGER, "Visuals", "Weather Changer",
+                    "Lokaler Regeneffekt, nur auf deinem Bildschirm"),
+            new ModuleInfo(ClientModules.Feature.INVIS_PARTICLES, "Visuals", "Invis Particles",
+                    "Partikel an unsichtbaren Spielern - nur Singleplayer"),
             new ModuleInfo(ClientModules.Feature.HUD, "Visuals", "Clean HUD",
                     "Zeigt Koordinaten und aktuelle FPS"),
             new ModuleInfo(ClientModules.Feature.FLIGHT_ASSIST, "Movement", "Flight Assist",
@@ -39,7 +43,9 @@ public final class DuckClickGui extends Screen {
             new ModuleInfo(ClientModules.Feature.INVENTORY_TRACKER, "Utility", "Inventory Tracker",
                     "Meldet Aenderungen deiner Item-Mengen"),
             new ModuleInfo(ClientModules.Feature.WAYPOINT_MANAGER, "Utility", "Waypoint Manager",
-                    "Zeigt die Entfernung zum letzten Wegpunkt im HUD")
+                    "Zeigt die Entfernung zum letzten Wegpunkt im HUD"),
+            new ModuleInfo(ClientModules.Feature.AH_PRICE_HELPER, "Market", "AH Price Helper",
+                    "Sortiert Preise aus sichtbaren Auktionshaus-Angeboten")
     };
 
     public DuckClickGui() {
@@ -148,14 +154,14 @@ public final class DuckClickGui extends Screen {
 
         // Quick actions
         int actionY = panelY + panelHeight - 36;
-        int saveX = contentX;
-        rounded(context, saveX, actionY - 5, 132, 25, 7, 0xFF393018);
-        context.drawCenteredTextWithShadow(textRenderer, "Wegpunkt speichern",
-                saveX + 66, actionY + 3, YELLOW);
-
-        rounded(context, saveX + 142, actionY - 5, 132, 25, 7, 0xFF242832);
-        context.drawCenteredTextWithShadow(textRenderer, "Letzten loeschen",
-                saveX + 208, actionY + 3, 0xFFD8DCE3);
+        String[] actions = {"Wegpunkt +", "Wegpunkt -", "AH oeffnen", "AH Preise"};
+        int[] actionColors = {0xFF393018, 0xFF242832, 0xFF242832, 0xFF393018};
+        for (int i = 0; i < actions.length; i++) {
+            int buttonX = contentX + i * 118;
+            rounded(context, buttonX, actionY - 5, 110, 25, 7, actionColors[i]);
+            context.drawCenteredTextWithShadow(textRenderer, actions[i],
+                    buttonX + 55, actionY + 3, i == 0 || i == 3 ? YELLOW : 0xFFD8DCE3);
+        }
 
         context.drawTextWithShadow(textRenderer, "Wegpunkte: " + Waypoints.all().size(),
                 panelX + panelWidth - 105, panelY + panelHeight - 26, 0xFF858D9A);
@@ -234,14 +240,28 @@ public final class DuckClickGui extends Screen {
         }
 
         int actionY = panelY + panelHeight - 36;
-        if (inside(mouseX, mouseY, contentX, actionY - 5, 132, 25)) {
+        if (inside(mouseX, mouseY, contentX, actionY - 5, 110, 25)) {
             DuckClient.saveWaypoint();
             return true;
         }
-        if (inside(mouseX, mouseY, contentX + 142, actionY - 5, 132, 25)) {
+        if (inside(mouseX, mouseY, contentX + 118, actionY - 5, 110, 25)) {
             Waypoints.removeLast();
             if (client != null && client.player != null) {
                 client.player.sendMessage(Text.literal("§e[DUCK] §fLetzter Wegpunkt geloescht."), true);
+            }
+            return true;
+        }
+        if (inside(mouseX, mouseY, contentX + 236, actionY - 5, 110, 25)) {
+            if (client != null && client.player != null && client.player.networkHandler != null) {
+                client.player.networkHandler.sendChatCommand("ah");
+            }
+            return true;
+        }
+        if (inside(mouseX, mouseY, contentX + 354, actionY - 5, 110, 25)) {
+            if (ClientModules.isEnabled(ClientModules.Feature.AH_PRICE_HELPER)) {
+                if (client != null) client.setScreen(new AuctionPriceScreen());
+            } else if (client != null && client.player != null) {
+                client.player.sendMessage(Text.literal("§e[DUCK] §fBitte zuerst AH Price Helper aktivieren."), true);
             }
             return true;
         }
