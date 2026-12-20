@@ -34,6 +34,7 @@ public final class DuckClient implements ClientModInitializer {
 
         HudRenderCallback.EVENT.register((drawContext, tickCounter) -> DuckHud.render(drawContext));
         WorldRenderEvents.AFTER_ENTITIES.register(LightEspRenderer::render);
+        WorldRenderEvents.AFTER_ENTITIES.register(StorageEspRenderer::render);
     }
 
     public static void saveWaypoint() {
