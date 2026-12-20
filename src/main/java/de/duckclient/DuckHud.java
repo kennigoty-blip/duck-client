@@ -50,6 +50,21 @@ public final class DuckHud {
             }
         }
 
+        if (ClientModules.isEnabled(ClientModules.Feature.SUS_CHUNKS)) {
+            List<ClientModules.SusBlock> suspects = ClientModules.susBlocks();
+            lines.add("SUS-CHUNKS  " + ClientModules.susBlockCount() + " Hinweise in "
+                    + ClientModules.susChunkCount() + " Chunks");
+            if (suspects.isEmpty()) {
+                lines.add("Keine verdaechtigen Blocktypen gefunden");
+            } else {
+                for (int i = 0; i < Math.min(5, suspects.size()); i++) {
+                    ClientModules.SusBlock block = suspects.get(i);
+                    lines.add(block.blockName() + "  X " + block.x() + " Y " + block.y()
+                            + " Z " + block.z() + "  (" + block.distance() + "m)");
+                }
+            }
+        }
+
         if (ClientModules.isEnabled(ClientModules.Feature.MACE_OPTIMIZER)
                 && client.player.getMainHandStack().isOf(Items.MACE)) {
             lines.add("MACE  Fall " + String.format(java.util.Locale.ROOT, "%.1f", client.player.fallDistance) + " blocks");
