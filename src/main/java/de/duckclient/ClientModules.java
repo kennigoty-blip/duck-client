@@ -297,7 +297,7 @@ public final class ClientModules {
                 || path.contains("chest") || path.contains("shulker_box")
                 || path.contains("door") || path.contains("trapdoor")
                 || path.contains("sign") || path.contains("banner")
-                || path.contains("bed") || path.contains("glass")
+                || path.equals("bed") || path.endsWith("_bed") || path.contains("glass")
                 || path.contains("concrete") || path.contains("terracotta")) {
             return 5;
         }
