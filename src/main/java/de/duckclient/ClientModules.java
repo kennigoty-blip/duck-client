@@ -1,5 +1,7 @@
 package de.duckclient;
 
+import net.minecraft.block.BarrelBlock;
+import net.minecraft.block.ChestBlock;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
@@ -24,6 +26,7 @@ public final class ClientModules {
     public enum Feature {
         ESP,
         LIGHT_ESP,
+        STORAGE_ESP,
         HUD,
         FLIGHT_ASSIST,
         MACE_OPTIMIZER,
@@ -32,10 +35,12 @@ public final class ClientModules {
     }
 
     public record LightSource(int x, int y, int z, int luminance, String blockName, int distance) {}
+    public record StorageContainer(int x, int y, int z, int distance) {}
 
     private static final Map<Feature, Boolean> ENABLED = new EnumMap<>(Feature.class);
     private static final Map<Entity, Boolean> ORIGINAL_GLOW = new IdentityHashMap<>();
     private static final Map<Long, List<LightSource>> LIGHT_SOURCES_BY_CHUNK = new HashMap<>();
+    private static final Map<Long, List<StorageContainer>> STORAGE_CONTAINERS_BY_CHUNK = new HashMap<>();
     private static final Deque<Long> LIGHT_SCAN_QUEUE = new ArrayDeque<>();
     private static final Set<Long> SCANNED_CHUNKS = new HashSet<>();
     private static final Set<Long> QUEUED_CHUNKS = new HashSet<>();
@@ -65,7 +70,7 @@ public final class ClientModules {
     public static boolean setEnabled(Feature feature, boolean enabled) {
         MinecraftClient client = MinecraftClient.getInstance();
 
-        if (enabled && (feature == Feature.ESP || feature == Feature.LIGHT_ESP)
+        if (enabled && (feature == Feature.ESP || feature == Feature.LIGHT_ESP || feature == Feature.STORAGE_ESP)
                 && !client.isInSingleplayer()) {
             notifyPlayer("ESP-Module sind nur im Einzelspieler verfuegbar.");
             return false;
@@ -84,10 +89,14 @@ public final class ClientModules {
         if (!enabled && feature == Feature.ESP) {
             restoreGlow();
         }
-        if (feature == Feature.LIGHT_ESP) {
-            resetLightScan();
+        if (feature == Feature.LIGHT_ESP || feature == Feature.STORAGE_ESP) {
             if (enabled && client.player != null && client.world != null) {
+                if (LIGHT_SCAN_QUEUE.isEmpty() && SCANNED_CHUNKS.isEmpty()) {
+                    resetLightScan();
+                }
                 discoverLightChunks(client);
+            } else if (!isEnabled(Feature.LIGHT_ESP) && !isEnabled(Feature.STORAGE_ESP)) {
+                resetLightScan();
             }
         }
         if (!enabled && feature == Feature.FLIGHT_ASSIST) {
@@ -119,11 +128,12 @@ public final class ClientModules {
             }
         }
 
-        if (isEnabled(Feature.LIGHT_ESP)) {
+        if (isEnabled(Feature.LIGHT_ESP) || isEnabled(Feature.STORAGE_ESP)) {
             if (!client.isInSingleplayer()) {
                 ENABLED.put(Feature.LIGHT_ESP, false);
+                ENABLED.put(Feature.STORAGE_ESP, false);
                 resetLightScan();
-                notifyPlayer("Light ESP wurde ausserhalb des Einzelspielers ausgeschaltet.");
+                notifyPlayer("Light ESP und Storage ESP sind nur im Einzelspieler verfuegbar.");
             } else {
                 if (++lightDiscoveryTick >= 20) {
                     lightDiscoveryTick = 0;
@@ -131,12 +141,11 @@ public final class ClientModules {
                 }
 
                 // Scan one loaded chunk per tick, including its full vertical world height.
-                // This spreads the work over time rather than freezing a frame.
                 if (!LIGHT_SCAN_QUEUE.isEmpty()) {
                     scanNextLightChunk(client);
                 }
 
-                // Re-scan completed chunks about once a minute to notice torches being placed or removed.
+                // Refresh occasionally to notice containers or lights being placed/removed.
                 if (LIGHT_SCAN_QUEUE.isEmpty() && ++lightRefreshTick >= 1200) {
                     lightRefreshTick = 0;
                     SCANNED_CHUNKS.clear();
@@ -191,8 +200,25 @@ public final class ClientModules {
         return count;
     }
 
+    public static List<StorageContainer> storageContainers() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.player == null) return List.of();
+
+        List<StorageContainer> all = new ArrayList<>();
+        for (List<StorageContainer> chunkContainers : STORAGE_CONTAINERS_BY_CHUNK.values()) {
+            for (StorageContainer container : chunkContainers) {
+                int distance = (int) Math.round(Math.sqrt(client.player.squaredDistanceTo(
+                        container.x() + 0.5, container.y() + 0.5, container.z() + 0.5)));
+                all.add(new StorageContainer(container.x(), container.y(), container.z(), distance));
+            }
+        }
+        all.sort(Comparator.comparingInt(StorageContainer::distance));
+        return List.copyOf(all.subList(0, Math.min(1000, all.size())));
+    }
+
     private static void resetLightScan() {
         LIGHT_SOURCES_BY_CHUNK.clear();
+        STORAGE_CONTAINERS_BY_CHUNK.clear();
         LIGHT_SCAN_QUEUE.clear();
         SCANNED_CHUNKS.clear();
         QUEUED_CHUNKS.clear();
@@ -249,6 +275,7 @@ public final class ClientModules {
         if (!client.world.isChunkLoaded(chunkX, chunkZ)) return;
 
         List<LightSource> found = new ArrayList<>();
+        List<StorageContainer> containers = new ArrayList<>();
         int bottomY = client.world.getBottomY();
         int topY = bottomY + client.world.getHeight() - 1;
         BlockPos.Mutable pos = new BlockPos.Mutable();
@@ -260,17 +287,22 @@ public final class ClientModules {
                 for (int y = bottomY; y <= topY; y++) {
                     pos.set(x, y, z);
                     var state = client.world.getBlockState(pos);
-                    int luminance = state.getLuminance();
-                    if (luminance <= 0) continue;
+                    if (state.getBlock() instanceof ChestBlock || state.getBlock() instanceof BarrelBlock) {
+                        containers.add(new StorageContainer(x, y, z, 0));
+                    }
 
-                    String id = Registries.BLOCK.getId(state.getBlock()).toString();
-                    String blockName = id.substring(id.indexOf(':') + 1).replace('_', ' ');
-                    found.add(new LightSource(x, y, z, luminance, blockName, 0));
+                    int luminance = state.getLuminance();
+                    if (luminance > 0) {
+                        String id = Registries.BLOCK.getId(state.getBlock()).toString();
+                        String blockName = id.substring(id.indexOf(':') + 1).replace('_', ' ');
+                        found.add(new LightSource(x, y, z, luminance, blockName, 0));
+                    }
                 }
             }
         }
 
         LIGHT_SOURCES_BY_CHUNK.put(key, found);
+        STORAGE_CONTAINERS_BY_CHUNK.put(key, containers);
         SCANNED_CHUNKS.add(key);
     }
 
@@ -359,6 +391,7 @@ public final class ClientModules {
         return switch (feature) {
             case ESP -> "Singleplayer ESP";
             case LIGHT_ESP -> "Light ESP";
+            case STORAGE_ESP -> "Storage ESP";
             case HUD -> "Clean HUD";
             case FLIGHT_ASSIST -> "Flight Assist";
             case MACE_OPTIMIZER -> "Mace Optimizer";
