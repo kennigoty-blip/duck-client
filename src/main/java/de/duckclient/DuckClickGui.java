@@ -97,7 +97,7 @@ public final class DuckClickGui extends Screen {
                     panelX + 30, y + 3, selected ? YELLOW : 0xFFB7BDC8);
         }
 
-        context.drawTextWithShadow(textRenderer, "RIGHT SHIFT  /  MENU", panelX + 22,
+        context.drawTextWithShadow(textRenderer, "M  /  MENU", panelX + 22,
                 panelY + panelHeight - 37, 0xFF777F8D);
 
         // Module cards
