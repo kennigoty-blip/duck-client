@@ -9,6 +9,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 public final class ClientModules {
     public enum Feature {
@@ -35,7 +37,8 @@ public final class ClientModules {
     }
 
     public record LightSource(int x, int y, int z, int luminance, String blockName, int distance) {}
-    public record StorageContainer(int x, int y, int z, int distance) {}
+    public record StorageContainer(int x, int y, int z, int distance, String type) {}
+    private record ChunkScanResult(int generation, long key, List<LightSource> lights, List<StorageContainer> containers) {}
 
     private static final Map<Feature, Boolean> ENABLED = new EnumMap<>(Feature.class);
     private static final Map<Entity, Boolean> ORIGINAL_GLOW = new IdentityHashMap<>();
@@ -44,6 +47,8 @@ public final class ClientModules {
     private static final Deque<Long> LIGHT_SCAN_QUEUE = new ArrayDeque<>();
     private static final Set<Long> SCANNED_CHUNKS = new HashSet<>();
     private static final Set<Long> QUEUED_CHUNKS = new HashSet<>();
+    private static final ConcurrentLinkedQueue<ChunkScanResult> COMPLETED_SCANS = new ConcurrentLinkedQueue<>();
+    private static int scanGeneration = 0;
 
     private static Map<String, Integer> lastInventory = null;
     private static boolean flightWasAlreadyActive = false;
@@ -118,6 +123,8 @@ public final class ClientModules {
             lastInventory = null;
             return;
         }
+
+        applyCompletedChunkScans();
 
         if (isEnabled(Feature.ESP)) {
             if (!client.isInSingleplayer()) {
@@ -209,7 +216,7 @@ public final class ClientModules {
             for (StorageContainer container : chunkContainers) {
                 int distance = (int) Math.round(Math.sqrt(client.player.squaredDistanceTo(
                         container.x() + 0.5, container.y() + 0.5, container.z() + 0.5)));
-                all.add(new StorageContainer(container.x(), container.y(), container.z(), distance));
+                all.add(new StorageContainer(container.x(), container.y(), container.z(), distance, container.type()));
             }
         }
         all.sort(Comparator.comparingInt(StorageContainer::distance));
@@ -219,6 +226,8 @@ public final class ClientModules {
     private static void resetLightScan() {
         LIGHT_SOURCES_BY_CHUNK.clear();
         STORAGE_CONTAINERS_BY_CHUNK.clear();
+        scanGeneration++;
+        COMPLETED_SCANS.clear();
         LIGHT_SCAN_QUEUE.clear();
         SCANNED_CHUNKS.clear();
         QUEUED_CHUNKS.clear();
@@ -269,42 +278,82 @@ public final class ClientModules {
     private static void scanNextLightChunk(MinecraftClient client) {
         Long key = LIGHT_SCAN_QUEUE.pollFirst();
         if (key == null) return;
-        QUEUED_CHUNKS.remove(key);
 
         int chunkX = chunkX(key);
         int chunkZ = chunkZ(key);
-        if (!client.world.isChunkLoaded(chunkX, chunkZ)) return;
-
-        List<LightSource> found = new ArrayList<>();
-        List<StorageContainer> containers = new ArrayList<>();
-        int bottomY = client.world.getBottomY();
-        int topY = bottomY + client.world.getHeight() - 1;
-        BlockPos.Mutable pos = new BlockPos.Mutable();
-
-        for (int localX = 0; localX < 16; localX++) {
-            int x = (chunkX << 4) + localX;
-            for (int localZ = 0; localZ < 16; localZ++) {
-                int z = (chunkZ << 4) + localZ;
-                for (int y = bottomY; y <= topY; y++) {
-                    pos.set(x, y, z);
-                    var state = client.world.getBlockState(pos);
-                    if (state.getBlock() instanceof ChestBlock || state.getBlock() instanceof BarrelBlock) {
-                        containers.add(new StorageContainer(x, y, z, 0));
-                    }
-
-                    int luminance = state.getLuminance();
-                    if (luminance > 0) {
-                        String id = Registries.BLOCK.getId(state.getBlock()).toString();
-                        String blockName = id.substring(id.indexOf(':') + 1).replace('_', ' ');
-                        found.add(new LightSource(x, y, z, luminance, blockName, 0));
-                    }
-                }
-            }
+        var server = client.getServer();
+        if (server == null || client.world == null) {
+            QUEUED_CHUNKS.remove(key);
+            return;
         }
 
-        LIGHT_SOURCES_BY_CHUNK.put(key, found);
-        STORAGE_CONTAINERS_BY_CHUNK.put(key, containers);
-        SCANNED_CHUNKS.add(key);
+        int generation = scanGeneration;
+        var dimensionKey = client.world.getRegistryKey();
+
+        // Read the authoritative local singleplayer world on the integrated-server thread.
+        // This avoids relying on client-side render/visibility substitutions made by local mods.
+        try {
+            server.execute(() -> {
+                List<LightSource> foundLights = new ArrayList<>();
+                List<StorageContainer> foundContainers = new ArrayList<>();
+
+                try {
+                    var serverWorld = server.getWorld(dimensionKey);
+                    if (serverWorld != null) {
+                        var chunk = serverWorld.getChunkManager().getWorldChunk(chunkX, chunkZ);
+                        if (chunk != null) {
+                            int bottomY = serverWorld.getBottomY();
+                            int topY = bottomY + serverWorld.getHeight() - 1;
+                            BlockPos.Mutable pos = new BlockPos.Mutable();
+
+                            for (int localX = 0; localX < 16; localX++) {
+                                int x = (chunkX << 4) + localX;
+                                for (int localZ = 0; localZ < 16; localZ++) {
+                                    int z = (chunkZ << 4) + localZ;
+                                    for (int y = bottomY; y <= topY; y++) {
+                                        pos.set(x, y, z);
+                                        var state = chunk.getBlockState(pos);
+
+                                        if (state.getBlock() instanceof ChestBlock || state.getBlock() instanceof BarrelBlock) {
+                                            String type = state.getBlock() instanceof BarrelBlock ? "Barrel" : "Kiste";
+                                            foundContainers.add(new StorageContainer(x, y, z, 0, type));
+                                        }
+
+                                        int luminance = state.getLuminance();
+                                        if (luminance > 0) {
+                                            String id = Registries.BLOCK.getId(state.getBlock()).toString();
+                                            String blockName = id.substring(id.indexOf(':') + 1).replace('_', ' ');
+                                            foundLights.add(new LightSource(x, y, z, luminance, blockName, 0));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // A chunk that cannot be inspected is skipped; the client will retry on a later refresh.
+                }
+
+                COMPLETED_SCANS.add(new ChunkScanResult(
+                        generation, key, List.copyOf(foundLights), List.copyOf(foundContainers)
+                ));
+            });
+        } catch (RuntimeException exception) {
+            QUEUED_CHUNKS.remove(key);
+        }
+    }
+
+    private static void applyCompletedChunkScans() {
+        ChunkScanResult result;
+        while ((result = COMPLETED_SCANS.poll()) != null) {
+            if (result.generation() != scanGeneration) continue;
+            if (!QUEUED_CHUNKS.contains(result.key())) continue;
+
+            LIGHT_SOURCES_BY_CHUNK.put(result.key(), result.lights());
+            STORAGE_CONTAINERS_BY_CHUNK.put(result.key(), result.containers());
+            SCANNED_CHUNKS.add(result.key());
+            QUEUED_CHUNKS.remove(result.key());
+        }
     }
 
     private static long chunkKey(int x, int z) {
