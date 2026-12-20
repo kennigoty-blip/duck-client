@@ -26,6 +26,8 @@ public final class DuckClickGui extends Screen {
     private static final ModuleInfo[] MODULES = {
             new ModuleInfo(ClientModules.Feature.ESP, "Visuals", "Singleplayer ESP",
                     "Leuchtende Umrisse fuer Kreaturen - nur Singleplayer"),
+            new ModuleInfo(ClientModules.Feature.LIGHT_ESP, "Visuals", "Light ESP",
+                    "Findet Fackeln und andere Lichtquellen - nur Singleplayer"),
             new ModuleInfo(ClientModules.Feature.HUD, "Visuals", "Clean HUD",
                     "Zeigt Koordinaten und aktuelle FPS"),
             new ModuleInfo(ClientModules.Feature.FLIGHT_ASSIST, "Movement", "Flight Assist",
