@@ -28,6 +28,8 @@ public final class DuckClickGui extends Screen {
                     "Leuchtende Umrisse fuer Kreaturen - nur Singleplayer"),
             new ModuleInfo(ClientModules.Feature.LIGHT_ESP, "Visuals", "Light ESP",
                     "Findet Fackeln und andere Lichtquellen - nur Singleplayer"),
+            new ModuleInfo(ClientModules.Feature.STORAGE_ESP, "Visuals", "Storage ESP",
+                    "Umrandet Kisten und Barrels rot - nur Singleplayer"),
             new ModuleInfo(ClientModules.Feature.HUD, "Visuals", "Clean HUD",
                     "Zeigt Koordinaten und aktuelle FPS"),
             new ModuleInfo(ClientModules.Feature.FLIGHT_ASSIST, "Movement", "Flight Assist",
